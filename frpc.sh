@@ -1,16 +1,17 @@
 #!/bin/sh
 # OpenWrt procd frpc onekey install script
-# ScriptVersion=2.2.0
+# ScriptVersion=2.3.0
 # Upstream-FRP-Version: v0.72.0
 # Install dir: /root/frp
 # Procd init: /etc/init.d/frpc
 # Real wrapper file: /usr/sbin/frpc-wrapper
 # Symlink: /usr/sbin/frpc  --> frpc-wrapper
 #
+# 支持 opkg（≤24.10）与 apk（≥25.12）两种包管理器，自动识别
 # GitHub 文件加速：https://oproxy.cc （raw / api / release 资源均可加速）
 # Gitee 镜像：https://gitee.com/kuwinet/frp-onekey （国内备用源）
 
-SCRIPT_VERSION="2.2.1"
+SCRIPT_VERSION="2.3.0"
 SCRIPT_NAME="frpc.sh"
 INSTALL_DIR="/root/frp"
 FRPC_BIN="${INSTALL_DIR}/frpc-bin"
@@ -94,16 +95,42 @@ ask() {
     printf '%s' "${_ans:-${_def}}"
 }
 
+# 识别包管理器：OpenWrt 25.12 起默认 apk，24.10 及更早为 opkg
+detect_pkg_mgr() {
+    PKG_MGR=""
+    if command -v apk >/dev/null 2>&1; then
+        PKG_MGR="apk"
+    elif command -v opkg >/dev/null 2>&1; then
+        PKG_MGR="opkg"
+    fi
+}
+
+pkg_install() {
+    [ $# -eq 0 ] && return 0
+    case "${PKG_MGR}" in
+        apk)
+            apk update || echo "⚠️ apk update 失败，仍尝试安装"
+            apk add "$@"
+            ;;
+        opkg)
+            opkg update || echo "⚠️ opkg update 失败，仍尝试安装"
+            # shellcheck disable=SC2086
+            opkg install $*
+            ;;
+        *)
+            echo "⚠️ 未检测到 apk/opkg 包管理器"
+            return 1
+            ;;
+    esac
+}
+
 check_and_install_deps() {
     echo "==> 检查OpenWrt依赖工具..."
+    detect_pkg_mgr
     NEED=""
-    if ! command -v tar >/dev/null; then
+    if ! command -v tar >/dev/null 2>&1; then
         echo "⚠️ 缺失 tar"
         NEED="${NEED} tar"
-    fi
-    if ! command -v hexdump >/dev/null; then
-        echo "⚠️ 缺失 hexdump"
-        NEED="${NEED} bsdmainutils"
     fi
     HAS_CURL=0; HAS_WGET=0
     command -v curl >/dev/null && HAS_CURL=1
@@ -114,17 +141,42 @@ check_and_install_deps() {
     fi
 
     if [ -n "${NEED}" ]; then
-        echo "==> opkg 安装依赖：${NEED}"
-        opkg update
-        opkg install ${NEED}
-        echo "✅ 依赖安装完成"
+        if [ -z "${PKG_MGR}" ]; then
+            echo "⚠️ 本机没有 apk 也没有 opkg，请手动安装：${NEED# }"
+            return 0
+        fi
+        echo "==> 使用 ${PKG_MGR} 安装依赖：${NEED# }"
+        # shellcheck disable=SC2086
+        if pkg_install ${NEED}; then
+            command -v tar >/dev/null 2>&1 || echo "⚠️ tar 仍不可用，后续解压可能失败"
+            echo "✅ 依赖安装完成"
+        else
+            echo "⚠️ 依赖自动安装失败，如后续出错请手动执行："
+            if [ "${PKG_MGR}" = "apk" ]; then
+                echo "    apk add${NEED}"
+            else
+                echo "    opkg install${NEED}"
+            fi
+        fi
     fi
 }
 
 # 判断 $1 是否比 $2 更新（避免本地版本更高时被“更新”成旧版本）
+# 注意：OpenWrt 的 busybox sort 不支持 -V，这里用 awk 逐段比较数字
 ver_is_newer() {
-    _max=$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)
-    [ "${_max}" = "$1" ] && [ "$1" != "$2" ]
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        sub(/^v/, "", a); sub(/^v/, "", b)
+        na = split(a, pa, ".")
+        nb = split(b, pb, ".")
+        n = (na > nb ? na : nb)
+        for (i = 1; i <= n; i++) {
+            x = (i <= na ? pa[i] + 0 : 0)
+            y = (i <= nb ? pb[i] + 0 : 0)
+            if (x > y) exit 0
+            if (x < y) exit 1
+        }
+        exit 1
+    }'
 }
 
 check_script_update() {
@@ -277,7 +329,11 @@ download_frpc() {
         return 1
     fi
 
-    FILE_HEAD=$(head -c2 "${TMP_FILE}" | hexdump -v -e '1/1 "%02x"' 2>/dev/null)
+    # 魔数预检：优先用 busybox 自带的 od（不依赖 bsdmainutils），老系统装了 hexdump 时兜底
+    FILE_HEAD=$(head -c2 "${TMP_FILE}" 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
+    if [ -z "${FILE_HEAD}" ] && command -v hexdump >/dev/null 2>&1; then
+        FILE_HEAD=$(head -c2 "${TMP_FILE}" 2>/dev/null | hexdump -v -e '1/1 "%02x"' 2>/dev/null)
+    fi
     if [ -n "${FILE_HEAD}" ] && [ "${FILE_HEAD}" != "1f8b" ]; then
         echo "❌ 下载的不是有效的gzip压缩包，链接获取错误！"
         rm -rf "${TMP_DIR}"

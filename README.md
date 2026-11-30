@@ -36,6 +36,18 @@ wget https://raw.githubusercontent.com/KuwiNet/frp-onekey/openwrt/frpc.sh -O frp
 > 任一地址失败会自动切换下一个源（oproxy.cc → GitHub 官方 → Gitee 镜像），无需手动改链接。
 > Gitee 镜像由 Gitee 的仓库镜像功能自动从 GitHub 同步，Frp 二进制本身仍来自 GitHub Release。
 
+**系统要求**：兼容两种包管理器，无需手动装依赖
+
+| OpenWrt 版本 | 包管理器 | 说明 |
+| --- | --- | --- |
+| ≤ 24.10（含 23.05、22.03 等） | `opkg` | 脚本自动使用 `opkg update` / `opkg install` |
+| ≥ 25.12（含 SNAPSHOT） | `apk` | 脚本自动使用 `apk update` / `apk add` |
+
+- 启动时自动探测 `apk` / `opkg`，两者都不存在时只提示、不中断；
+- 仅在确实缺少 `tar` 或 `curl`/`wget` 时才装包，已存在则完全跳过，不会触网；
+- 不再依赖 `hexdump`（旧版由 `bsdmainutils` 提供，25.12 仓库里已无此包），
+  压缩包校验改用 busybox 自带 `od` + `tar -tzf`，精简固件也能跑。
+
 #### 二、修改 frpc 配置
 
 先修改 frpc.toml 文件，确保格式及配置正确无误！文件位置：`/root/frp/frpc.toml`
