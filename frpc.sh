@@ -1,17 +1,18 @@
 #!/bin/sh
 # OpenWrt procd frpc onekey install script
-# ScriptVersion=2.3.0
+# ScriptVersion=2.3.1
 # Upstream-FRP-Version: v0.72.0
 # Install dir: /root/frp
 # Procd init: /etc/init.d/frpc
 # Real wrapper file: /usr/sbin/frpc-wrapper
 # Symlink: /usr/sbin/frpc  --> frpc-wrapper
 #
-# 支持 opkg（≤24.10）与 apk（≥25.12）两种包管理器，自动识别
+# 包管理器：运行时自动识别 opkg / apk（不按版本号猜测，第三方固件同样适用）
+# 可手动指定：FRP_PKG_MGR=apk 或 FRP_PKG_MGR=opkg
 # GitHub 文件加速：https://oproxy.cc （raw / api / release 资源均可加速）
 # Gitee 镜像：https://gitee.com/kuwinet/frp-onekey （国内备用源）
 
-SCRIPT_VERSION="2.3.0"
+SCRIPT_VERSION="2.3.1"
 SCRIPT_NAME="frpc.sh"
 INSTALL_DIR="/root/frp"
 FRPC_BIN="${INSTALL_DIR}/frpc-bin"
@@ -36,6 +37,9 @@ cat <<EOF
   install    全新安装frpc，已安装则检测版本更新；已有toml保留原有配置
   update     强制更新脚本和frpc二进制，不改动toml配置
   uninstall  卸载frpc，清理全部文件与procd脚本
+
+包管理器自动识别 opkg / apk，无需手动指定；
+如需强制指定（固件同时存在两者时）：FRP_PKG_MGR=opkg sh ${SCRIPT_NAME} install
 EOF
 }
 
@@ -95,38 +99,110 @@ ask() {
     printf '%s' "${_ans:-${_def}}"
 }
 
-# 识别包管理器：OpenWrt 25.12 起默认 apk，24.10 及更早为 opkg
-detect_pkg_mgr() {
-    PKG_MGR=""
-    if command -v apk >/dev/null 2>&1; then
-        PKG_MGR="apk"
-    elif command -v opkg >/dev/null 2>&1; then
-        PKG_MGR="opkg"
-    fi
+# ---- 包管理器适配 ----------------------------------------------------------
+# 包管理器不能按版本号推断：主线 25.12+ 用 apk、24.10 及更早用 opkg，
+# 但第三方固件（iStoreOS / Kwrt / 部分 ImmortalWrt 分支）同一版本线仍多为 opkg，
+# 过渡期固件还可能两者共存。因此一律运行时探测，并保留失败回退。
+APK_REPO_FILE="${APK_REPO_FILE:-/etc/apk/repositories}"
+OPKG_CONF_DIR="${OPKG_CONF_DIR:-/etc/opkg}"
+
+# 命令存在且仓库配置可用
+pkg_mgr_ready() {
+    case "$1" in
+        apk)
+            command -v apk >/dev/null 2>&1 || return 1
+            [ -s "${APK_REPO_FILE}" ] && return 0
+            return 1
+            ;;
+        opkg)
+            command -v opkg >/dev/null 2>&1 || return 1
+            [ -s /etc/opkg.conf ] && return 0
+            for _c in "${OPKG_CONF_DIR}"/*.conf; do
+                [ -s "${_c}" ] && return 0
+            done
+            return 1
+            ;;
+    esac
+    return 1
 }
 
-pkg_install() {
-    [ $# -eq 0 ] && return 0
+detect_pkg_mgr() {
+    PKG_MGR=""; PKG_MGR_ALT=""
+
+    # 允许手动强制：FRP_PKG_MGR=apk 或 opkg
+    case "${FRP_PKG_MGR:-}" in
+        apk|opkg)
+            PKG_MGR="${FRP_PKG_MGR}"
+            command -v "${PKG_MGR}" >/dev/null 2>&1 || \
+                echo "⚠️ 指定的包管理器 ${PKG_MGR} 不存在，将回退到可用的那个"
+            ;;
+    esac
+
+    if [ -z "${PKG_MGR}" ]; then
+        # 优先「命令在且仓库已配置」的那个；两者都可用时取 apk（主线方向）
+        if pkg_mgr_ready apk; then
+            PKG_MGR="apk"
+        elif pkg_mgr_ready opkg; then
+            PKG_MGR="opkg"
+        elif command -v apk >/dev/null 2>&1; then
+            PKG_MGR="apk"
+        elif command -v opkg >/dev/null 2>&1; then
+            PKG_MGR="opkg"
+        fi
+    fi
+
+    # 另一个留作失败回退
     case "${PKG_MGR}" in
+        apk) command -v opkg >/dev/null 2>&1 && PKG_MGR_ALT="opkg" ;;
+        opkg) command -v apk >/dev/null 2>&1 && PKG_MGR_ALT="apk" ;;
+    esac
+}
+
+pkg_apply() {
+    _mgr="$1"; shift
+    [ $# -eq 0 ] && return 0
+    case "${_mgr}" in
         apk)
-            apk update || echo "⚠️ apk update 失败，仍尝试安装"
+            apk update >/dev/null 2>&1 || echo "⚠️ apk update 失败，仍尝试安装"
             apk add "$@"
             ;;
         opkg)
-            opkg update || echo "⚠️ opkg update 失败，仍尝试安装"
+            opkg update >/dev/null 2>&1 || echo "⚠️ opkg update 失败，仍尝试安装"
             # shellcheck disable=SC2086
             opkg install $*
             ;;
         *)
-            echo "⚠️ 未检测到 apk/opkg 包管理器"
             return 1
             ;;
     esac
 }
 
+pkg_install() {
+    [ $# -eq 0 ] && return 0
+    pkg_apply "${PKG_MGR}" "$@" && return 0
+    if [ -n "${PKG_MGR_ALT}" ]; then
+        echo "⚠️ ${PKG_MGR} 安装失败，改用 ${PKG_MGR_ALT} 重试"
+        if pkg_apply "${PKG_MGR_ALT}" "$@"; then
+            PKG_MGR="${PKG_MGR_ALT}"
+            PKG_MGR_ALT=""
+            return 0
+        fi
+    fi
+    return 1
+}
+
 check_and_install_deps() {
     echo "==> 检查OpenWrt依赖工具..."
     detect_pkg_mgr
+    case "${PKG_MGR}" in
+        apk|opkg)
+            if [ -n "${PKG_MGR_ALT}" ]; then
+                echo "==> 包管理器：${PKG_MGR}（失败回退：${PKG_MGR_ALT}）"
+            else
+                echo "==> 包管理器：${PKG_MGR}"
+            fi
+            ;;
+    esac
     NEED=""
     if ! command -v tar >/dev/null 2>&1; then
         echo "⚠️ 缺失 tar"
@@ -142,7 +218,7 @@ check_and_install_deps() {
 
     if [ -n "${NEED}" ]; then
         if [ -z "${PKG_MGR}" ]; then
-            echo "⚠️ 本机没有 apk 也没有 opkg，请手动安装：${NEED# }"
+            echo "⚠️ 本机既没有 apk 也没有 opkg，请手动安装：${NEED# }"
             return 0
         fi
         echo "==> 使用 ${PKG_MGR} 安装依赖：${NEED# }"
@@ -151,12 +227,9 @@ check_and_install_deps() {
             command -v tar >/dev/null 2>&1 || echo "⚠️ tar 仍不可用，后续解压可能失败"
             echo "✅ 依赖安装完成"
         else
-            echo "⚠️ 依赖自动安装失败，如后续出错请手动执行："
-            if [ "${PKG_MGR}" = "apk" ]; then
-                echo "    apk add${NEED}"
-            else
-                echo "    opkg install${NEED}"
-            fi
+            echo "⚠️ 依赖自动安装失败，请手动执行其一："
+            command -v apk >/dev/null 2>&1 && echo "    apk add${NEED}"
+            command -v opkg >/dev/null 2>&1 && echo "    opkg install${NEED}"
         fi
     fi
 }

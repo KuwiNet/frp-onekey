@@ -36,15 +36,19 @@ wget https://raw.githubusercontent.com/KuwiNet/frp-onekey/openwrt/frpc.sh -O frp
 > 任一地址失败会自动切换下一个源（oproxy.cc → GitHub 官方 → Gitee 镜像），无需手动改链接。
 > Gitee 镜像由 Gitee 的仓库镜像功能自动从 GitHub 同步，Frp 二进制本身仍来自 GitHub Release。
 
-**系统要求**：兼容两种包管理器，无需手动装依赖
+**系统要求**：不按版本号推断，运行时自动识别 opkg / apk
 
-| OpenWrt 版本 | 包管理器 | 说明 |
-| --- | --- | --- |
-| ≤ 24.10（含 23.05、22.03 等） | `opkg` | 脚本自动使用 `opkg update` / `opkg install` |
-| ≥ 25.12（含 SNAPSHOT） | `apk` | 脚本自动使用 `apk update` / `apk add` |
+| 固件情况 | 脚本行为 |
+| --- | --- |
+| 只有 `opkg`（24.10 及更早主线，以及 iStoreOS、Kwrt、部分 ImmortalWrt 分支） | `opkg update` + `opkg install` |
+| 只有 `apk`（25.12 及更新主线） | `apk update` + `apk add` |
+| 两者都有（过渡期固件） | 优先选「仓库已配置」的那个，另一个作为失败回退 |
+| 都没有 | 只打印提示，不中断脚本 |
+| 需要强制指定 | `FRP_PKG_MGR=apk sh frpc.sh install` 或 `FRP_PKG_MGR=opkg` |
 
-- 启动时自动探测 `apk` / `opkg`，两者都不存在时只提示、不中断；
-- 仅在确实缺少 `tar` 或 `curl`/`wget` 时才装包，已存在则完全跳过，不会触网；
+- 判断依据是 `command -v` + 仓库配置（`/etc/apk/repositories`、`/etc/opkg/*.conf`），**不看系统版本号**，所以同一条 25.12 线里的第三方魔改固件也能正确工作；
+- 主包管理器装失败时自动换另一个重试，成功即接管后续；
+- 只有确实缺 `tar` 或 `curl`/`wget` 才装包，已存在则完全跳过，不会无谓触网；
 - 不再依赖 `hexdump`（旧版由 `bsdmainutils` 提供，25.12 仓库里已无此包），
   压缩包校验改用 busybox 自带 `od` + `tar -tzf`，精简固件也能跑。
 
