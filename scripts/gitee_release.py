@@ -13,6 +13,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
@@ -24,6 +25,9 @@ import urllib.request
 import uuid
 
 API = "https://gitee.com/api/v5"
+
+# 超过这个大小的附件只比大小，不做远端字节比对（避免每次同步都拉大文件）
+HASH_CHECK_MAX = 8 * 1024 * 1024
 
 
 def log(msg):
@@ -115,6 +119,40 @@ def delete_asset(repo, release_id, attach_id, token):
         token,
     )
     return st
+
+
+def local_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def remote_matches(repo, release_id, attach_id, filename, local_path):
+    """下载 Gitee 上的附件与本地文件做 sha256 比对。
+
+    比对失败（网络 / 反爬 / 格式异常）返回 False，让调用方重新上传，
+    保证「内容变了但大小没变」的情况也能被纠正。
+    """
+    url = "https://gitee.com/%s/attach_files/%s/download/%s" % (
+        repo,
+        attach_id,
+        urllib.parse.quote(filename),
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        h = hashlib.sha256()
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest() == local_sha256(local_path)
+    except Exception as exc:  # noqa: BLE001 - 任何异常都降级为「不一致」
+        log("   ⚠️ 远端附件校验失败（%s），按需重新上传: %s" % (exc, filename))
+        return False
 
 
 def main():
@@ -225,9 +263,18 @@ def main():
         size = os.path.getsize(path)
         old = exist_map.get(fn)
         if old and old.get("size") == size:
-            skipped += 1
-            log("   = 附件已存在且大小一致，跳过: %s" % fn)
-            continue
+            # 大小相同不足以判定内容一致：checksums.txt 这类文本，哈希一变
+            # 长度不变（都是 64 个十六进制字符），只比大小会漏掉更新。
+            # 小文件（<= HASH_CHECK_MAX）再取远端字节做 sha256 比对。
+            if size > HASH_CHECK_MAX:
+                skipped += 1
+                log("   = 附件已存在且大小一致（%d 字节，跳过哈希校验）: %s" % (size, fn))
+                continue
+            if old.get("id") and remote_matches(args.repo, rid, old["id"], fn, path):
+                skipped += 1
+                log("   = 附件内容一致，跳过: %s" % fn)
+                continue
+            log("   附件大小相同但内容不同，需要更新: %s" % fn)
         if old and old.get("id"):
             delete_asset(args.repo, rid, old["id"], args.token)
             log("   已删除旧附件: %s" % fn)
