@@ -6,7 +6,7 @@
 >
 > 上游官方项目：[fatedier/frp](https://github.com/fatedier/frp)
 >
-> 当前适配上游 frp 版本：**v0.72.0**（由 GitHub Actions 自动跟随上游更新）
+> 当前适配上游 frp 版本：**v0.72.1**（由 GitHub Actions 自动跟随上游更新）
 
 ## 🌐 下载入口与加速说明
 
@@ -24,7 +24,7 @@
 ```text
 https://oproxy.cc/raw.githubusercontent.com/KuwiNet/frp-onekey/master/frpc.sh
 https://oproxy.cc/api.github.com/repos/fatedier/frp/releases/latest
-https://oproxy.cc/https://github.com/fatedier/frp/releases/download/v0.72.0/frp_0.72.0_linux_amd64.tar.gz
+https://oproxy.cc/https://github.com/fatedier/frp/releases/download/v0.72.1/frp_0.72.1_linux_amd64.tar.gz
 https://gitee.com/kuwinet/frp-onekey/raw/master/frpc.sh
 ```
 

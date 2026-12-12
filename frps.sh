@@ -1,7 +1,7 @@
 #!/bin/bash
 # Linux systemd frps onekey install script
 # ScriptVersion=2.4.0
-# Upstream-FRP-Version: v0.72.0
+# Upstream-FRP-Version: v0.72.1
 # Install dir: /opt/frps
 # Systemd service: /etc/systemd/system/frps.service
 # Cmd: frps xxx

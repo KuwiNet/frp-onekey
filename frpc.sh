@@ -1,7 +1,7 @@
 #!/bin/bash
 # Linux systemd frpc onekey install script
 # ScriptVersion=2.3.0
-# Upstream-FRP-Version: v0.72.0
+# Upstream-FRP-Version: v0.72.1
 # Install dir: /opt/frpc
 # Systemd service: /etc/systemd/system/frpc.service
 # Cmd: frpc xxx
