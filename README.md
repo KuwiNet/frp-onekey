@@ -5,7 +5,7 @@ Frp 是一个高性能的反向代理应用，可以帮助您轻松地进行内�
 仓库分支：openwrt
 自动安装 frpc，支持 OIDC 认证配置向导，procd 托管，开机自启
 * 详情：fatedier (https://github.com/fatedier/frp)
-* 当前适配上游 frp 版本：**v0.72.0**（由 GitHub Actions 自动跟随上游更新）
+* 当前适配上游 frp 版本：**v0.72.1**（由 GitHub Actions 自动跟随上游更新）
 
 ### 操作方法
 
