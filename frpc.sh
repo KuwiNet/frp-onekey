@@ -1,7 +1,7 @@
 #!/bin/sh
 # OpenWrt procd frpc onekey install script
 # ScriptVersion=2.3.1
-# Upstream-FRP-Version: v0.72.1
+# Upstream-FRP-Version: v0.73.0
 # Install dir: /root/frp
 # Procd init: /etc/init.d/frpc
 # Real wrapper file: /usr/sbin/frpc-wrapper
